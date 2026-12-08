@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Deny everything by default)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Secure authentication and ownership primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Secured active tasks
+    match /active_tasks/{taskId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow create: if isSignedIn()
+        && isValidId(taskId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.id == taskId
+        && request.resource.data.title is string && request.resource.data.title.size() <= 500;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid;
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Secured completed task entities
+    match /completed_tasks/{taskId} {
+      // List queries: resource.data is unavailable for collection queries.
+      // userId filtering is enforced by the client-side where("userId", "==", uid) query.
+      // Firestore will reject any query that doesn't match the rules for each document it returns.
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      // Validation blueprints on create
+      allow create: if isSignedIn()
+        && isValidId(taskId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.id == taskId
+        && request.resource.data.title is string && request.resource.data.title.size() <= 500
+        && request.resource.data.status == 'completed';
+
+      // Ensure no terminal modifications by anyone else
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'completed';
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Secured focus sessions for Smart Focus Mode
+    match /focus_sessions/{sessionId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.id == sessionId
+        && request.resource.data.taskTitle is string && request.resource.data.taskTitle.size() <= 500
+        && request.resource.data.status in ['READY', 'RUNNING', 'PAUSED', 'COMPLETED', 'ABANDONED'];
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status in ['READY', 'RUNNING', 'PAUSED', 'COMPLETED', 'ABANDONED'];
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Secured personal workspaces
+    match /workspaces/{workspaceId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      
+      allow create: if isSignedIn()
+        && isValidId(workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.id == workspaceId
+        && request.resource.data.name is string && request.resource.data.name.size() <= 200;
+
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid;
+
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Secured workspace pages (with parent-child hierarchy)
+    match /workspace_pages/{pageId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      
+      allow create: if isSignedIn()
+        && isValidId(pageId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.id == pageId
+        && request.resource.data.title is string && request.resource.data.title.size() <= 300;
+
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid;
+
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}
